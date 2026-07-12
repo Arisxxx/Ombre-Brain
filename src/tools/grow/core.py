@@ -42,9 +42,11 @@ async def grow_core(content: str) -> str:
         items = await rt.dehydrator.digest(content)
     except Exception as e:
         rt.logger.error(f"Diary digest failed / 日记整理失败: {e}")
-        raise RuntimeError(
-            f"API key 未配置或调用失败，日记拆分无法完成，桶未创建。请检查 OMBRE_COMPRESS_API_KEY。（错误：{e}）"
-        ) from e
+        rt.logger.warning(
+            "grow digest fallback: splitting by paragraphs, storing via hold path / "
+            "grow降级：按段落拆分，走hold路径逐条存入，原文不丢"
+        )
+        return await _fallback_hold(content)
 
     if not isinstance(items, list) or not items:
         return "内容为空或整理失败。"
@@ -189,4 +191,66 @@ async def grow_items(items: list) -> str:
         summary += f"\n⚠️ {embed_warnings[0]}"
     if metadata_fallback:
         summary += "\n⚠️ 打标 API 暂不可用：正文已逐字保存，未做任何压缩；元数据暂用本地中性值。"
+    return summary
+
+
+async def _fallback_hold(content: str) -> str:
+    """digest 失败时的降级路径：按段落拆分，每段走 hold 式存储（raw_merge，不压缩）。
+    用户文本一个字都不丢，宁可存碎不许存不上。"""
+    paragraphs = [p.strip() for p in content.split("\n\n") if p.strip()]
+    if not paragraphs:
+        paragraphs = [content.strip()]
+
+    batch_id = f"g_{uuid.uuid4().hex[:12]}"
+    results = []
+    created = 0
+    merged = 0
+    metadata_fallback = False
+
+    for para in paragraphs:
+        try:
+            size_err = check_content_size(para)
+            if size_err:
+                results.append(f"⚠️（{size_err}）")
+                continue
+            try:
+                meta = await rt.dehydrator.analyze(para)
+            except Exception:
+                metadata_fallback = True
+                default_analysis = getattr(rt.dehydrator, "_default_analysis", None)
+                meta = default_analysis() if callable(default_analysis) else {
+                    "domain": ["未分类"], "valence": 0.5, "arousal": 0.3,
+                    "tags": [], "suggested_name": "",
+                }
+            result_name, is_merged, _ = await merge_or_create(
+                content=para,
+                tags=(meta.get("tags") or []) + ["grow降级"],
+                importance=5,
+                domain=meta.get("domain") or ["未分类"],
+                valence=meta.get("valence", 0.5),
+                arousal=meta.get("arousal", 0.3),
+                name=meta.get("suggested_name", ""),
+                source_tool="grow",
+                grow_batch_id=batch_id,
+                raw_merge=True,
+            )
+            if is_merged:
+                results.append(f"📎{result_name}")
+                merged += 1
+            else:
+                results.append(f"📝{result_name}")
+                created += 1
+                asyncio.create_task(check_duplicate_for(result_name, para))
+        except Exception as e:
+            rt.logger.warning(f"grow fallback item failed / grow降级条目失败: {e}")
+            results.append("⚠️")
+
+    asyncio.create_task(check_plan_resolution(content))
+    summary = (
+        f"⚠️ digest降级→hold分条存入（原文完整保留）\n"
+        f"{len(paragraphs)}条|新{created}合{merged} batch:{batch_id}\n"
+        + "\n".join(results)
+    )
+    if metadata_fallback:
+        summary += "\n⚠️ 打标 API 暂不可用：正文已逐字保存，元数据用本地中性值。"
     return summary
