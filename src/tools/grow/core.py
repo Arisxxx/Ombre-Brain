@@ -4,10 +4,10 @@ tools/grow/core.py — grow 长内容主路径（digest + merge）
 ========================================
 
 长内容（≥30 字）走这里。先调 dehydrator.digest 把整段拆成 2~6 条
-事件项，每条独立尝试 merge_or_create。
+事件项，每条独立尝试 merge_or_create；digest 失败时按段落逐字保存，避免原文丢失。
 
 关键行为：
-- digest 失败（API key 不可用）时直接 RuntimeError，不创建任何桶
+- digest 失败时按双换行拆分并逐字分条保存，不把供应商错误正文暴露给用户
 - 各 item 之间互不依赖，用 asyncio.gather 并发处理（而不是逐条 await 串行）；
   merge_or_create 内部按内容哈希的租约锁不受影响——同内容仍会正确串行，
   只是不同内容的 item 之间不再互相等待
@@ -33,9 +33,9 @@ import uuid
 from utils import normalize_memory_title
 
 try:
-    from errors import llm_step_failed_error, safe_error_detail
+    from errors import safe_error_detail
 except ImportError:  # pragma: no cover - 包内导入兜底
-    from ...errors import llm_step_failed_error, safe_error_detail  # type: ignore
+    from ...errors import safe_error_detail  # type: ignore
 
 from .. import _runtime as rt
 from .._common import (
@@ -55,10 +55,19 @@ async def grow_core(content: str, test_data: bool = False) -> str:
             "Diary digest failed / 日记整理失败: err_type=%s detail=hidden",
             type(e).__name__,
         )
-        raise llm_step_failed_error(
-            "日记拆分",
-            api_available=getattr(rt.dehydrator, "api_available", True),
-        ) from e
+        rt.logger.warning(
+            "grow digest fallback: splitting by paragraphs and preserving raw text / "
+            "grow降级：按段落拆分并逐字存储，原文不丢"
+        )
+        paragraphs = [p.strip() for p in content.split("\n\n") if p.strip()]
+        if not paragraphs and content.strip():
+            paragraphs = [content.strip()]
+        fallback_items = [
+            {"content": paragraph, "tags": ["grow降级"]}
+            for paragraph in paragraphs
+        ]
+        result = await grow_items(fallback_items, test_data=test_data)
+        return "⚠️ digest降级→逐字分条存入（原文完整保留）\n" + result
 
     if not isinstance(items, list) or not items:
         return "内容为空或整理失败。"
@@ -225,7 +234,8 @@ async def grow_items(items: list, source_content: str = "", test_data: bool = Fa
                     rt.logger.warning(
                         "grow items metadata analysis failed; preserving raw content with local defaults / "
                         "grow items 打标失败，使用本地默认元数据并原样保存正文: "
-                        f"{type(e).__name__}: {e}"
+                        "err_type=%s detail=hidden",
+                        type(e).__name__,
                     )
             explicit_title = normalize_memory_title(item.get("title"))
             explicit_tags = item.get("tags")

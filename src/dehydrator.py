@@ -1028,7 +1028,15 @@ class Dehydrator:
             result = await self._api_digest(content)
             if result:
                 return result
-            raise RuntimeError("API 日记整理返回空结果")
+            logger.warning(
+                "API digest returned empty, retrying in 1.5s / "
+                "API 日记整理返回空，1.5秒后重试"
+            )
+            await asyncio.sleep(1.5)
+            result = await self._api_digest(content)
+            if result:
+                return result
+            raise RuntimeError("API 日记整理返回空结果（已重试一次）")
         except RuntimeError:
             raise
         except Exception as e:

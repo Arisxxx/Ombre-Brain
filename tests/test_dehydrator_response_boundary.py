@@ -202,6 +202,30 @@ async def test_digest_system_prompt_treats_input_as_untrusted_data(
     ) in prompts[0]
 
 
+@pytest.mark.asyncio
+async def test_digest_retries_once_after_empty_response(tmp_path, monkeypatch):
+    dehydrator = _dehydrator(tmp_path)
+    expected = [{"name": "重试成功", "content": "第二次返回的条目"}]
+    responses = [[], expected]
+    calls = []
+    sleeps = []
+
+    async def fake_digest(content):
+        calls.append(content)
+        return responses.pop(0)
+
+    async def fake_sleep(delay):
+        sleeps.append(delay)
+
+    monkeypatch.setattr(dehydrator, "_api_digest", fake_digest)
+    monkeypatch.setattr("dehydrator.asyncio.sleep", fake_sleep)
+
+    assert await dehydrator.digest("需要整理的日记") == expected
+    assert len(calls) == 2
+    assert sleeps == [1.5]
+    dehydrator._cache_conn.close()
+
+
 def test_digest_prompt_and_parser_keep_bounded_why_remembered(tmp_path):
     assert '"why_remembered"' in DIGEST_PROMPT
     assert "为什么值得留下" in DIGEST_PROMPT
