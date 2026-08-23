@@ -712,8 +712,8 @@
     },
     {
       "path": "src/ombrebrain/storage/backup_archive.py",
-      "sha256": "aaa070877e6cd17aa4867f7e5fe3b1e8c035e5c8d90a6756504591ae1d017dad",
-      "size": 33208
+      "sha256": "153ba3effa9dc3cb241c8f9b77d83c31f2e05d65a0c9cdfb14ac6688decc226f",
+      "size": 33440
     },
     {
       "path": "src/ombrebrain/storage/embedding_outbox.py",

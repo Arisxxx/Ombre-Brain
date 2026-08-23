@@ -98,6 +98,33 @@ def test_export_archive_has_verified_manifest_and_sqlite_snapshot(tmp_path):
     assert row == ("memory-1", "digest")
 
 
+@pytest.mark.parametrize("disk_backed", [False, True])
+def test_export_excludes_reserved_app_markdown(tmp_path, disk_backed):
+    vault = tmp_path / "vault"
+    bucket = _write_bucket(vault)
+    app_doc = vault / "_app" / "docs" / "INTERNALS.md"
+    app_doc.parent.mkdir(parents=True)
+    app_doc.write_text("container application documentation", encoding="utf-8")
+
+    if disk_backed:
+        archive_path, manifest = build_export_archive_file(
+            str(vault), "", {"exported_at": "now", "version": "test"}
+        )
+        try:
+            with open(archive_path, "rb") as handle:
+                package = read_backup_archive(handle.read())
+        finally:
+            os.unlink(archive_path)
+    else:
+        payload, manifest = build_export_archive(
+            str(vault), "", {"exported_at": "now", "version": "test"}
+        )
+        package = read_backup_archive(payload)
+
+    assert package["files"][f"buckets/dynamic/general/{bucket.name}"] == bucket.read_bytes()
+    assert all(not item["path"].startswith("buckets/_app/") for item in manifest["files"])
+
+
 def test_disk_export_streams_sources_without_path_read_bytes(tmp_path, monkeypatch):
     vault = tmp_path / "vault"
     bucket = _write_bucket(vault, content="streamed memory " * 10_000)
