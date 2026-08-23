@@ -162,7 +162,10 @@ def _collect_markdown(buckets_dir: str) -> dict[str, bytes]:
         resolved = path.resolve()
         if not resolved.is_file() or not resolved.is_relative_to(base):
             raise BackupArchiveError(f"拒绝导出指向记忆目录外的文件: {path}")
-        relative = resolved.relative_to(base).as_posix()
+        relative_path = resolved.relative_to(base)
+        if relative_path.parts[0] == "_app":
+            continue
+        relative = relative_path.as_posix()
         arc_path = _normalize_member_path(f"buckets/{relative}")
         try:
             files[arc_path] = resolved.read_bytes()
@@ -434,7 +437,10 @@ def build_export_archive_file(
                     raise BackupArchiveError(f"无法解析记忆文件 {path}: {exc}") from exc
                 if not resolved.is_file() or not resolved.is_relative_to(base):
                     raise BackupArchiveError(f"拒绝导出指向记忆目录外的文件: {path}")
-                relative = path.relative_to(base).as_posix()
+                relative_path = path.relative_to(base)
+                if relative_path.parts[0] == "_app":
+                    continue
+                relative = relative_path.as_posix()
                 arc_path = _normalize_member_path(f"buckets/{relative}")
                 record(
                     _stream_file_member(
